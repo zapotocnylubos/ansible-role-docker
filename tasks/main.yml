@@ -42,7 +42,7 @@
       - docker_conflicting.stdout_lines | length == 0
     fail_msg: >-
       {{ docker_conflicting.stdout_lines | join(', ') }} from the distribution would be replaced by Docker's packages,
-      which stops every container running on them. In a maintenance window, stop the containers, remove
+      which stops every container running on them (Podman's too, for runc). In a maintenance window, stop them, remove
       {{ docker_conflicting.stdout_lines | join(' ') }} (apt-get remove; images and volumes in /var/lib/docker stay),
       and apply again.
     quiet: true
@@ -100,10 +100,17 @@
     mode: "0644"
   register: docker_source
 
-- name: Look for dockerd
-  ansible.builtin.stat:
-    path: /usr/bin/dockerd
-  register: docker_dockerd
+- name: Read the installed versions
+  ansible.builtin.command: >-
+    dpkg-query --show --showformat='${Package}=${Version}\n' docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  register: docker_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Note whether the packages change
+  ansible.builtin.set_fact:
+    docker_packages_change: "{{ docker_installed.stdout_lines | sort != _docker_packages | sort }}"
 
 - name: Create /etc/docker
   ansible.builtin.file:
@@ -113,6 +120,7 @@
     group: root
     mode: "0755"
 
+# Validated by the dockerd that will read it: the installed one, unless this run installs another version.
 - name: Configure the daemon
   ansible.builtin.template:
     src: daemon.json.j2
@@ -120,42 +128,7 @@
     owner: root
     group: root
     mode: "0644"
-    validate: "{{ '/usr/bin/dockerd --validate --config-file %s' if docker_dockerd.stat.exists else omit }}"
-
-- name: Read the running daemon's state # noqa: command-instead-of-module
-  ansible.builtin.shell: >-
-    systemctl is-active --quiet docker.service
-    && docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
-  register: docker_running
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-# live-restore is one of the settings the daemon takes on a reload, without a restart.
-- name: Turn live-restore on in the running daemon
-  ansible.builtin.systemd_service:
-    name: docker.service
-    state: reloaded
-  when:
-    - docker_running.rc == 0
-    - docker_running.stdout.split()[0] == 'false'
-    - _docker_daemon['live-restore'] | bool
-    - not ansible_check_mode
-
-- name: Read the running daemon's state again # noqa: command-instead-of-module
-  ansible.builtin.command: docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
-  register: docker_running_now
-  changed_when: false
-  check_mode: false
-  when: docker_running.rc == 0
-
-- name: Read the installed versions
-  ansible.builtin.command: >-
-    dpkg-query --show --showformat='${Package}=${Version}\n' docker-ce docker-ce-cli containerd.io docker-compose-plugin
-  register: docker_installed
-  changed_when: false
-  failed_when: false
-  check_mode: false
+    validate: "{{ omit if docker_packages_change else '/usr/bin/dockerd --validate --config-file %s' }}"
 
 - name: Compare the daemon's configuration with the one it runs
   ansible.builtin.command: cmp --silent /etc/docker/daemon.json /etc/docker/.daemon.json.applied
@@ -164,28 +137,71 @@
   failed_when: false
   check_mode: false
 
-# Without live-restore, a restart or an upgrade stops every container: that happens only when nothing runs. Check mode
-# skips the reload above, so there live-restore counts as on when daemon.json turns it on.
+- name: Look for a running daemon # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-active --quiet docker.service
+  register: docker_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# A daemon that runs but does not answer is not taken for one that is stopped: that would let a restart through.
+- name: Read the running daemon's state
+  ansible.builtin.command: docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
+  register: docker_state
+  changed_when: false
+  check_mode: false
+  retries: 5
+  delay: 3
+  until: docker_state.rc == 0
+  when: docker_active.rc == 0
+
+# live-restore is one of the settings the daemon takes on a reload, without a restart.
+- name: Turn live-restore on in the running daemon
+  ansible.builtin.systemd_service:
+    name: docker.service
+    state: reloaded
+  when:
+    - docker_active.rc == 0
+    - docker_state.stdout.split()[0] == 'false'
+    - _docker_daemon['live-restore'] | bool
+    - not ansible_check_mode
+
+# The daemon reloads after it has been signalled, so this waits for it.
+- name: Read the running daemon's state again
+  ansible.builtin.command: docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
+  register: docker_state_now
+  changed_when: false
+  check_mode: false
+  retries: 10
+  delay: 1
+  until: >-
+    docker_state_now.rc == 0
+    and (docker_state_now.stdout.split()[0] == 'true' or not _docker_daemon['live-restore'] | bool or ansible_check_mode)
+  when: docker_active.rc == 0
+
+# A restart or an upgrade keeps containers running only when live-restore is on in the daemon now and in the one that
+# starts after it. Check mode skips the reload above, so there it counts as done.
 - name: Refuse to stop running containers
   ansible.builtin.assert:
     that:
       - >-
-        docker_running.rc != 0
-        or docker_running_now.stdout.split()[0] == 'true'
-        or (ansible_check_mode and _docker_daemon['live-restore'] | bool)
-        or docker_running_now.stdout.split()[1] | int == 0
-        or (docker_daemon_cmp.rc == 0 and docker_installed.stdout_lines | sort == _docker_packages | sort)
+        docker_active.rc != 0
+        or docker_state_now.stdout.split()[1] | int == 0
+        or (docker_daemon_cmp.rc == 0 and not docker_packages_change)
+        or (_docker_daemon['live-restore'] | bool
+            and (docker_state_now.stdout.split()[0] == 'true' or ansible_check_mode))
     fail_msg: >-
-      Applying this would restart Docker without live-restore and stop
-      {{ docker_running_now.stdout.split()[1] | default('the') }} running containers. Stop them in a maintenance
-      window first, or keep live-restore on.
+      Applying this would restart Docker without live-restore and stop the
+      {{ docker_state_now.stdout.split()[1] | default('') }} running containers. Stop them in a maintenance window
+      first, or keep live-restore on.
     quiet: true
 
 - name: Install Docker
   ansible.builtin.apt:
     name: "{{ _docker_packages }}"
     state: present
-    update_cache: "{{ docker_source is changed }}"
+    # A new pin may be newer than the lists apt fetched within the hour.
+    update_cache: "{{ docker_source is changed or docker_packages_change }}"
     install_recommends: false
     allow_downgrade: true
   # In check mode on a new host, the repository is not in apt's lists yet.
@@ -211,9 +227,10 @@
     mode: "0644"
   when: not ansible_check_mode
 
+# In check mode too, where Docker is installed, so a stopped or disabled daemon shows as drift.
 - name: Run Docker
   ansible.builtin.systemd_service:
     name: docker.service
     enabled: true
     state: started
-  when: not ansible_check_mode
+  when: not ansible_check_mode or docker_installed.stdout_lines | length > 0

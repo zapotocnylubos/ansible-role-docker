@@ -4,6 +4,8 @@
   become: true
   gather_facts: true
   vars:
+    # The role's own defaults, which Renovate changes.
+    pins: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml') | from_yaml }}"
     suffix: >-
       ~{{ ansible_facts.distribution | lower }}.{{ ansible_facts.distribution_version if ansible_facts.distribution == 'Ubuntu'
           else ansible_facts.distribution_major_version }}~{{ ansible_facts.distribution_release }}
@@ -29,20 +31,16 @@
     - name: Check the versions and the daemon
       ansible.builtin.assert:
         that:
-          - "('docker-ce=5:' ~ docker_version ~ suffix) in verify_versions.stdout_lines"
-          - "('docker-ce-cli=5:' ~ docker_version ~ suffix) in verify_versions.stdout_lines"
-          - "('containerd.io=' ~ docker_containerd_version ~ suffix) in verify_versions.stdout_lines"
-          - "('docker-compose-plugin=' ~ docker_compose_version ~ suffix) in verify_versions.stdout_lines"
+          - "('docker-ce=5:' ~ pins.docker_version ~ suffix) in verify_versions.stdout_lines"
+          - "('docker-ce-cli=5:' ~ pins.docker_version ~ suffix) in verify_versions.stdout_lines"
+          - "('containerd.io=' ~ pins.docker_containerd_version ~ suffix) in verify_versions.stdout_lines"
+          - "('docker-compose-plugin=' ~ pins.docker_compose_version ~ suffix) in verify_versions.stdout_lines"
           - verify_versions.stdout_lines | select('match', '^apparmor=') | list | length == 1
           - (verify_info.stdout | from_json).LiveRestoreEnabled
           - (verify_info.stdout | from_json).LoggingDriver == 'json-file'
           - (verify_info.stdout | from_json).SecurityOptions | select('search', 'no-new-privileges') | list | length == 1
           - verify_stale.files | length == 0
         quiet: true
-      vars:
-        docker_version: 29.10.2-1
-        docker_containerd_version: 2.4.3-1
-        docker_compose_version: 5.8.1-1
 
     - name: Build a busybox image where there is none
       ansible.builtin.shell: |
@@ -227,6 +225,71 @@
       ansible.builtin.include_role:
         name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
 
+- name: Verify the refusal to stop containers, and drift detection
+  hosts: bookworm
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+  tasks:
+    - name: Run a container
+      ansible.builtin.command: docker run --detach --name held local/busybox sleep 1000000
+      changed_when: true
+
+    # The restarted daemon would run without live-restore and stop the container: refused.
+    - name: Apply the role with live-restore off
+      block:
+        - name: Turn live-restore off
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            docker_daemon:
+              live-restore: false
+
+        - name: The role should not have got here
+          ansible.builtin.fail:
+            msg: The role restarted Docker without live-restore
+      rescue:
+        - name: Check the refusal
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('would restart Docker without live-restore')
+            quiet: true
+
+    # The refused run left daemon.json changed and the daemon on its old settings: drift that check mode must show.
+    - name: Run the converge in check mode
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml --check --limit bookworm
+      register: verify_drift
+      changed_when: false
+
+    - name: Check that the drift shows
+      ansible.builtin.assert:
+        that:
+          - verify_drift.stdout is search('bookworm +: ok=[0-9]+ +changed=[1-9]')
+        fail_msg: "{{ verify_drift.stdout_lines[-30:] }}"
+        quiet: true
+
+    - name: Apply the role again
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Read the container
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' held
+      register: verify_held
+      changed_when: false
+
+    - name: Check that it still runs
+      ansible.builtin.assert:
+        that:
+          - verify_held.stdout == 'true'
+        quiet: true
+
 - name: Verify drift detection
   hosts: localhost
   gather_facts: false
@@ -267,7 +330,8 @@
         - name: Check the refusal
           ansible.builtin.assert:
             that:
-              - ansible_failed_result.msg is search('docker.io from the distribution would be replaced')
+              - ansible_failed_result.msg is search('from the distribution would be replaced')
+              - ansible_failed_result.msg is search('docker\\.io')
             quiet: true
 
     - name: Read whether docker.io is still installed

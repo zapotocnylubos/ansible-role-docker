@@ -4,7 +4,8 @@ all:
     molecule_network: docker-test
     molecule_subnet: 10.89.98.0/24
     stranger_ip: 10.89.98.20
-    # The release before the pins, for the upgrade and the rollback.
+    # The patch release before the pins, for the upgrade and the rollback. Live-restore covers patch releases only, so
+    # when Renovate moves a pin to a new minor release, this moves with it.
     previous_versions:
       docker: 29.10.1-1
       containerd: 2.4.2-4

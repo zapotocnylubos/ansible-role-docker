@@ -33,6 +33,7 @@ _docker_packages:
 _docker_conflicting:
   - docker.io
   - docker-compose
+  - docker-compose-v2
   - docker-buildx
   - docker-doc
   - podman-docker

@@ -13,8 +13,9 @@ not stop your containers. Use it for every host that runs containers, in a homel
     architecture.
 - **Restarts that keep containers running.** With live-restore, restarting the daemon or upgrading to a new patch
   release leaves running containers alone. The role also switches live-restore on in a running daemon before it
-  changes anything, so even the first apply on a host set up by hand stops nothing. It refuses any change that
-  would stop running containers.
+  changes anything, so even the first apply on a host set up by hand stops nothing. It refuses to restart a daemon
+  that would come back without live-restore while containers run. A minor or major engine upgrade can still stop
+  them; see [Upgrades and rollbacks](#upgrades-and-rollbacks).
 - **Safe defaults** in `daemon.json`:
   - logs capped at 3 × 10 MB per container;
   - no process in a container can gain privileges through setuid;
@@ -143,6 +144,10 @@ Then add `http://127.0.0.1:9323/metrics` to `monitoring_agent_scrape_targets`.
 - **New log settings** apply to containers created after the change; running ones keep theirs until recreated.
 - **On a new host** `daemon.json` is in place before Docker first starts, so `docker0` takes its subnet from the
   role's pool.
+- **An existing `daemon.json` is replaced** by the role's settings and `docker_daemon`. Move any setting of your own,
+  such as `data-root`, into `docker_daemon` first. A setting also given as a flag in a systemd drop-in for
+  docker.service makes the daemon refuse to start.
+- **Swarm mode** does not work with live-restore. The role is for standalone hosts and Compose.
 - **AppArmor** is installed with Docker, so containers get Docker's default profile.
 
 ## Development
