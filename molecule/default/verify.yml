@@ -83,6 +83,12 @@
         fail_msg: "{{ verify_nnp.results | map(attribute='stdout') | list }} {{ verify_subnets.stdout_lines }}"
         quiet: true
 
+    - name: Create the stack's directory
+      ansible.builtin.file:
+        path: /root/stack
+        state: directory
+        mode: "0755"
+
     - name: Write a Compose stack
       ansible.builtin.copy:
         dest: /root/stack/compose.yml
