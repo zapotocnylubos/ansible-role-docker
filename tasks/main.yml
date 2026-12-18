@@ -232,17 +232,21 @@
     update_cache: "{{ docker_source is changed or docker_packages_change }}"
     install_recommends: false
     allow_downgrade: true
+  register: docker_install
   # In check mode on a new host, the repository is not in apt's lists yet.
   when: not (ansible_check_mode and docker_source is changed)
 
 # Restarted whenever daemon.json differs from what the daemon last started with, not only when this run wrote it, so a
-# run that failed in between does not leave old settings running unnoticed.
+# run that failed in between does not leave old settings running unnoticed. Not after a new engine or containerd, or a
+# first install: their own scripts started the daemon, which read daemon.json then, and systemd refuses a fourth start
+# within a minute.
 - name: Restart the daemon for its new settings
   ansible.builtin.systemd_service:
     name: docker.service
     state: restarted
   when:
     - docker_daemon_cmp.rc != 0
+    - not (docker_install is changed and (docker_engine_change | bool or docker_engine_installed | length == 0))
     - not ansible_check_mode
 
 - name: Remember the configuration the daemon runs
