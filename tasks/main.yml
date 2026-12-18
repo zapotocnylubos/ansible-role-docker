@@ -164,13 +164,15 @@
   failed_when: false
   check_mode: false
 
-# Without live-restore, a restart or an upgrade stops every container: that happens only when nothing runs.
+# Without live-restore, a restart or an upgrade stops every container: that happens only when nothing runs. Check mode
+# skips the reload above, so there live-restore counts as on when daemon.json turns it on.
 - name: Refuse to stop running containers
   ansible.builtin.assert:
     that:
       - >-
         docker_running.rc != 0
         or docker_running_now.stdout.split()[0] == 'true'
+        or (ansible_check_mode and _docker_daemon['live-restore'] | bool)
         or docker_running_now.stdout.split()[1] | int == 0
         or (docker_daemon_cmp.rc == 0 and docker_installed.stdout_lines | sort == _docker_packages | sort)
     fail_msg: >-
