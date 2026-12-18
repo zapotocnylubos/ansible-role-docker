@@ -133,7 +133,7 @@
       ansible.builtin.shell: docker compose --project-directory /root/stack down && docker network rm verify-pool
       changed_when: true
 
-- name: Verify the upgrade, the baseline's firewall, a new setting and a rollback
+- name: Verify the takeover, the baseline's firewall, a new setting, a rollback and an upgrade
   hosts: trixie
   become: true
   gather_facts: false
@@ -148,16 +148,17 @@
         src: /root/keeper
       register: verify_keeper_before
 
-    # Upgraded from the previous release, which ran without live-restore: the container is the same one, never restarted.
-    - name: Check that it survived the upgrade
+    # The role turned live-restore on and restarted the daemon for its settings: the container is the same, never
+    # restarted.
+    - name: Check that it survived the role
       ansible.builtin.assert:
         that:
           - verify_keeper.stdout == (verify_keeper_before.content | b64decode | trim)
         fail_msg: "before: {{ verify_keeper_before.content | b64decode | trim }}, now: {{ verify_keeper.stdout }}"
         quiet: true
 
-    # A container that lived through the upgrade must still restart, as after a crash with a restart policy.
-    - name: Restart the container that lived through the upgrade
+    # And it still restarts, as after a crash with a restart policy.
+    - name: Restart the container that lived through the daemon's restart
       ansible.builtin.command: docker restart keeper
       register: verify_keeper_restart
       changed_when: true
@@ -238,8 +239,7 @@
             (verify_setting.stdout_lines[2:] | join('\n') | from_json)['log-opts'] == {'max-size': '20m', 'max-file': '3'}
         quiet: true
 
-    # A rollback is not covered by live-restore: apt replaces containerd while the daemon restarts, which can leave
-    # running containers stopped and unable to start. With containers running, the role refuses it.
+    # A new engine or containerd under running containers would leave them failing at their next restart: refused.
     - name: Roll back with containers running
       block:
         - name: Roll back to the previous release
@@ -252,65 +252,26 @@
 
         - name: The role should not have got here
           ansible.builtin.fail:
-            msg: The role rolled back under running containers
+            msg: The role changed the engine under running containers
       rescue:
         - name: Check the refusal
           ansible.builtin.assert:
             that:
-              - ansible_failed_result.msg is search('more than a patch upgrade')
+              - ansible_failed_result.msg is search('which then fail at their next restart')
             quiet: true
 
-    # The README's way back: stop the stacks, lower the pins, apply, start the stacks.
-    - name: Stop the containers
-      ansible.builtin.shell: docker stop $(docker ps --quiet)
-      changed_when: true
-
-    - name: Roll back to the previous release, with nothing running
-      ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-      vars:
-        docker_version: "{{ previous_versions.docker }}"
-        docker_containerd_version: "{{ previous_versions.containerd }}"
-        docker_compose_version: "{{ previous_versions.compose }}"
-
-    - name: Start the containers again
-      ansible.builtin.command: docker start keeper web8080
-      changed_when: true
-
-    - name: Read the version and the containers after the rollback
-      ansible.builtin.shell: >-
-        dpkg-query --show --showformat='${Version}' docker-ce; echo;
-        docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' keeper web8080
-      register: verify_rollback
-      changed_when: false
-
-    - name: Check the rollback
-      ansible.builtin.assert:
-        that:
-          - verify_rollback.stdout_lines == ['5:' ~ previous_versions.docker ~ '~debian.13~trixie', 'true', 'true']
-        fail_msg: "{{ verify_rollback.stdout_lines }}"
-        quiet: true
-
-    - name: Read the container's start before upgrading again
-      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' keeper
-      register: verify_keeper_restarted
-      changed_when: false
-
-    # A patch upgrade again, with containers running: allowed, and they keep running.
-    - name: Return to the pins
-      ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-
-    - name: Read the container after the upgrade
-      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }} {{ '{{' }}.State.Running{{ '}}' }}' keeper
-      register: verify_keeper_upgraded
-      changed_when: false
-
-    - name: Check that it kept running
-      ansible.builtin.assert:
-        that:
-          - verify_keeper_upgraded.stdout == verify_keeper_restarted.stdout ~ ' true'
-        quiet: true
+    # The README's way: stop the stacks, change the pins, apply, start the stacks. Down to the previous release and
+    # back up to the pins.
+    - name: Change the release with the containers stopped
+      ansible.builtin.include_tasks: change-release.yml
+      loop:
+        - docker_version: "{{ previous_versions.docker }}"
+          docker_containerd_version: "{{ previous_versions.containerd }}"
+          docker_compose_version: "{{ previous_versions.compose }}"
+        - "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml')
+              | from_yaml }}"
+      loop_control:
+        loop_var: release
 
 - name: Verify the refusal to stop containers, and drift detection
   hosts: bookworm

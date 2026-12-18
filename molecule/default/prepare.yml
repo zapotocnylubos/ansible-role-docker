@@ -12,9 +12,11 @@
         state: present
         update_cache: true
 
-- name: Install an older Docker by hand, and run a container on it
+- name: Install Docker by hand, and run a container on it
   hosts: trixie
   gather_facts: true
+  vars:
+    pins: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml') | from_yaml }}"
   tasks:
     - name: Add Docker's repository, as Docker's instructions do
       ansible.builtin.shell: |
@@ -27,14 +29,14 @@
           > /etc/apt/sources.list.d/docker.sources
       changed_when: true
 
-    # No daemon.json: no live-restore, Docker's default address pools.
-    - name: Install the previous release
+    # The role's versions, with no daemon.json: no live-restore, Docker's default address pools.
+    - name: Install Docker
       ansible.builtin.apt:
         name:
-          - docker-ce=5:{{ previous_versions.docker }}~debian.13~trixie
-          - docker-ce-cli=5:{{ previous_versions.docker }}~debian.13~trixie
-          - containerd.io={{ previous_versions.containerd }}~debian.13~trixie
-          - docker-compose-plugin={{ previous_versions.compose }}~debian.13~trixie
+          - docker-ce=5:{{ pins.docker_version }}~debian.13~trixie
+          - docker-ce-cli=5:{{ pins.docker_version }}~debian.13~trixie
+          - containerd.io={{ pins.docker_containerd_version }}~debian.13~trixie
+          - docker-compose-plugin={{ pins.docker_compose_version }}~debian.13~trixie
         state: present
         update_cache: true
         install_recommends: false

@@ -8,14 +8,14 @@ not stop your containers. Use it for every host that runs containers, in a homel
 ## What you get
 
 - **Exact versions.** docker-ce, containerd and the Compose plugin are installed at the versions you pin.
-  - Raising a pin upgrades and lowering it rolls back.
+  - Raising a pin upgrades and lowering it rolls back, with the stacks stopped.
   - Renovate proposes each new release as a pull request. CI checks that it exists for every platform and
     architecture.
-- **Restarts that keep containers running.** With live-restore, restarting the daemon or upgrading to a new patch
-  release leaves running containers alone. The role also switches live-restore on in a running daemon before it
-  changes anything, so even the first apply on a host set up by hand stops nothing. While containers run, it refuses
-  anything they would not survive: a daemon coming back without live-restore, a new minor or major release, a
-  rollback. See [Upgrades and rollbacks](#upgrades-and-rollbacks).
+- **Restarts that keep containers running.** With live-restore, restarting the daemon for new settings leaves
+  running containers alone. The role switches live-restore on in a running daemon before it changes anything, so
+  even the first apply on a host set up by hand stops nothing. It refuses what running containers would not
+  survive: a daemon coming back without live-restore, or a new or older engine under them. Those wait for a
+  maintenance window; see [Upgrades and rollbacks](#upgrades-and-rollbacks).
 - **Safe defaults** in `daemon.json`:
   - logs capped at 3 × 10 MB per container;
   - no process in a container can gain privileges through setuid;
@@ -81,25 +81,23 @@ The merge is recursive. Setting `log-opts: {max-size: 50m}` keeps `max-file`. A 
 
 ## Upgrades and rollbacks
 
-Changing a pin and applying it is the planned window. What happens to running containers depends on the step:
+A new engine or containerd release, or a rollback to an earlier one, happens in a maintenance window:
 
-| Step                                       | Running containers                                      |
-| ------------------------------------------ | ------------------------------------------------------- |
-| A new patch release (29.10.1 → 29.10.2)    | keep running (live-restore)                              |
-| A new containerd                           | keep running                                            |
-| A new minor or major release (29.10 → 29.11) | refused while containers run                          |
-| Back to an earlier release                 | refused while containers run                            |
+1. stop the stacks (`docker compose down` in each);
+2. change the pins and apply;
+3. start the stacks (`docker compose up --detach`).
 
-Live-restore covers patch releases only. For anything more, apt replaces containerd while the daemon restarts, and
-running containers can be left stopped and unable to start until they are recreated. So the role refuses such a
-change while containers run. In a maintenance window, stop the stacks (`docker compose down` in each), apply, and
-start them again (`docker compose up --detach`). That is also **the way back**: lower the pins and do the same.
-Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
-afterwards if they did stop.
+With containers running, the role refuses to change the engine or containerd. Live-restore would keep them
+running across the change, but their shim would be gone, so their next restart would fail, after a crash too,
+until they are recreated. CI tests both. A new Compose plugin needs no window: it is only the `docker compose`
+command. Renovate labels engine and containerd updates `needs-window`.
+
+Live-restore does cover the daemon restarting on the same release: for new settings, or after a crash. Containers
+keep running, and restart normally afterwards.
 
 An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned
-version again. Unattended upgrades leave Docker alone where the baseline role is applied: it keeps Docker out of
-them.
+version again once nothing runs. Unattended upgrades leave Docker alone where the baseline role is applied: it keeps
+Docker out of them.
 
 ## Recipes
 
@@ -165,13 +163,16 @@ bin/check-versions          # the pins exist for every platform and architecture
 ```
 
 Molecule runs Docker inside Debian 12, Debian 13 and Ubuntu 24.04 containers booted with systemd. It covers:
-- an upgrade from the previous release on a host set up by hand, with a container running and no live-restore,
-  that keeps the container running;
-- a new daemon setting and a rollback to the previous release, with the container still running;
+- taking over a host set up by hand, with a container running and no live-restore: the container keeps running
+  through the daemon's restart, and restarts normally afterwards;
+- a new daemon setting, with the container still running;
+- refusing a new or older engine under running containers, and a rollback and an upgrade with the stacks stopped;
+- refusing to restart the daemon without live-restore under running containers, and check mode reporting what that
+  refused run left behind;
 - the baseline role's firewall applied beside this Docker;
 - a source for Docker's repository written by another tool;
 - a host with Debian's `docker.io`, which the role must refuse;
-- idempotence, and check mode on new, older and converged hosts.
+- idempotence, and check mode on new, hand-built and converged hosts.
 
 Docker inside a container needs real Docker underneath, so this runs in CI rather than on rootless Podman.
 

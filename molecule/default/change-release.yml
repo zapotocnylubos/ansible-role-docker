@@ -1,0 +1,30 @@
+---
+- name: Stop the containers
+  ansible.builtin.shell: docker stop $(docker ps --quiet)
+  changed_when: true
+
+- name: Apply the role with docker {{ release.docker_version }}
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+  vars:
+    docker_version: "{{ release.docker_version }}"
+    docker_containerd_version: "{{ release.docker_containerd_version }}"
+    docker_compose_version: "{{ release.docker_compose_version }}"
+
+- name: Start the containers again
+  ansible.builtin.command: docker start keeper web8080
+  changed_when: true
+
+- name: Read the version and the containers
+  ansible.builtin.shell: >-
+    dpkg-query --show --showformat='${Version}' docker-ce; echo;
+    docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' keeper web8080
+  register: verify_release
+  changed_when: false
+
+- name: Check the version and the containers
+  ansible.builtin.assert:
+    that:
+      - verify_release.stdout_lines == ['5:' ~ release.docker_version ~ '~debian.13~trixie', 'true', 'true']
+    fail_msg: "{{ verify_release.stdout_lines }}"
+    quiet: true

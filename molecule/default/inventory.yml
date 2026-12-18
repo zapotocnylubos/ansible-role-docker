@@ -4,8 +4,7 @@ all:
     molecule_network: docker-test
     molecule_subnet: 10.89.98.0/24
     stranger_ip: 10.89.98.20
-    # The patch release before the pins, for the upgrade and the rollback. Live-restore covers patch releases only, so
-    # when Renovate moves a pin to a new minor release, this moves with it.
+    # A release before the pins, for the rollback and the upgrade back.
     previous_versions:
       docker: 29.10.1-1
       containerd: 2.4.2-4
@@ -17,8 +16,8 @@ all:
         ansible_connection: community.docker.docker
         ansible_host: "{{ container_name }}"
       hosts:
-        # Upgraded from the previous release with a container running and no live-restore, as a host set up by hand
-        # is; also runs the baseline role's firewall.
+        # Docker set up by hand, with a container running and no live-restore, which the role takes over without
+        # stopping it; also runs the baseline role's firewall.
         trixie:
           container_name: docker-trixie
           container_ip: 10.89.98.13
