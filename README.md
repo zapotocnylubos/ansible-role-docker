@@ -13,9 +13,9 @@ not stop your containers. Use it for every host that runs containers, in a homel
     architecture.
 - **Restarts that keep containers running.** With live-restore, restarting the daemon or upgrading to a new patch
   release leaves running containers alone. The role also switches live-restore on in a running daemon before it
-  changes anything, so even the first apply on a host set up by hand stops nothing. It refuses to restart a daemon
-  that would come back without live-restore while containers run. A minor or major engine upgrade can still stop
-  them; see [Upgrades and rollbacks](#upgrades-and-rollbacks).
+  changes anything, so even the first apply on a host set up by hand stops nothing. While containers run, it refuses
+  anything they would not survive: a daemon coming back without live-restore, a new minor or major release, a
+  rollback. See [Upgrades and rollbacks](#upgrades-and-rollbacks).
 - **Safe defaults** in `daemon.json`:
   - logs capped at 3 × 10 MB per container;
   - no process in a container can gain privileges through setuid;
@@ -87,12 +87,14 @@ Changing a pin and applying it is the planned window. What happens to running co
 | ------------------------------------------ | ------------------------------------------------------- |
 | A new patch release (29.10.1 → 29.10.2)    | keep running (live-restore)                              |
 | A new containerd                           | keep running                                            |
-| A new minor or major release (29.10 → 29.11) | may stop: Docker supports live-restore across patch releases only |
-| Back to the previous patch release         | stop, and stay stopped until started again              |
+| A new minor or major release (29.10 → 29.11) | refused while containers run                          |
+| Back to an earlier release                 | refused while containers run                            |
 
-**The way back** is to lower the pins, apply, and start the stacks again with `docker compose up --detach` in each
-stack's directory. During a downgrade apt replaces containerd while the daemon restarts, so containers stop, and
-not even a restart policy brings them back. Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
+Live-restore covers patch releases only. For anything more, apt replaces containerd while the daemon restarts, and
+running containers can be left stopped and unable to start until they are recreated. So the role refuses such a
+change while containers run. In a maintenance window, stop the stacks (`docker compose down` in each), apply, and
+start them again (`docker compose up --detach`). That is also **the way back**: lower the pins and do the same.
+Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
 afterwards if they did stop.
 
 An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned

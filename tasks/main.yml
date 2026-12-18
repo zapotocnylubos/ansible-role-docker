@@ -108,9 +108,28 @@
   failed_when: false
   check_mode: false
 
-- name: Note whether the packages change
+- name: Note whether the packages change, and how
   ansible.builtin.set_fact:
     docker_packages_change: "{{ docker_installed.stdout_lines | sort != _docker_packages | sort }}"
+    docker_engine_installed: >-
+      {{ docker_installed.stdout | default('') | regex_findall('^docker-ce=(?:[0-9]+:)?([0-9.]+-[0-9]+)', multiline=true)
+         | first | default('') }}
+    docker_containerd_installed: >-
+      {{ docker_installed.stdout | default('') | regex_findall('^containerd[.]io=([0-9.]+-[0-9]+)', multiline=true)
+         | first | default('') }}
+
+# Only a patch upgrade keeps containers running. A downgrade or a new minor or major release replaces containerd
+# under them in a way that can leave them stopped and unable to start until they are recreated.
+- name: Note whether the change is more than a patch upgrade
+  vars:
+    engine_new: "{{ docker_version | regex_findall('[0-9]+') | map('int') | list }}"
+    engine_old: "{{ docker_engine_installed | regex_findall('[0-9]+') | map('int') | list }}"
+    containerd_new: "{{ docker_containerd_version | regex_findall('[0-9]+') | map('int') | list }}"
+    containerd_old: "{{ docker_containerd_installed | regex_findall('[0-9]+') | map('int') | list }}"
+  ansible.builtin.set_fact:
+    docker_disruptive_change: >-
+      {{ (engine_old | length > 0 and (engine_new < engine_old or engine_new[:2] != engine_old[:2]))
+         or (containerd_old | length > 0 and containerd_new < containerd_old) }}
 
 - name: Create /etc/docker
   ansible.builtin.file:
@@ -194,6 +213,20 @@
       Applying this would restart Docker without live-restore and stop the
       {{ docker_state_now.stdout.split()[1] | default('') }} running containers. Stop them in a maintenance window
       first, or keep live-restore on.
+    quiet: true
+
+- name: Refuse a change that only a stopped host survives
+  ansible.builtin.assert:
+    that:
+      - >-
+        docker_active.rc != 0
+        or docker_state_now.stdout.split()[1] | int == 0
+        or not docker_disruptive_change | bool
+    fail_msg: >-
+      Docker {{ docker_engine_installed }} (containerd {{ docker_containerd_installed }}) would become
+      {{ docker_version }} (containerd {{ docker_containerd_version }}), which is more than a patch upgrade and can leave
+      the {{ docker_state_now.stdout.split()[1] | default('') }} running containers stopped and unable to start. In a
+      maintenance window, stop the stacks (docker compose down), apply again, and start them.
     quiet: true
 
 - name: Install Docker
