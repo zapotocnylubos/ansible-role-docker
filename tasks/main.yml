@@ -193,8 +193,8 @@
     and (docker_state_now.stdout.split()[0] == 'true' or not _docker_daemon['live-restore'] | bool or ansible_check_mode)
   when: docker_active.rc == 0
 
-# A restart or an upgrade keeps containers running only when live-restore is on in the daemon now and in the one that
-# starts after it. Check mode skips the reload above, so there it counts as done.
+# A restart keeps containers running only when live-restore is on in the daemon now and in the one that starts after
+# it. Check mode skips the reload above, so there it counts as done. A new engine is the next check's.
 - name: Refuse to stop running containers
   ansible.builtin.assert:
     that:
