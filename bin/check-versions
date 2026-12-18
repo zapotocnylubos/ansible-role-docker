@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Checks that the pinned versions exist in Docker's repository for every platform and architecture the role supports.
+
+Renovate reads one suite; this catches a release that has not reached another one yet.
+"""
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+SUITES = {
+    "debian": {"bookworm": "debian.12", "trixie": "debian.13"},
+    "ubuntu": {"noble": "ubuntu.24.04"},
+}
+ARCHES = ["amd64", "arm64"]
+PACKAGES = {
+    "docker-ce": ("docker_version", "5:"),
+    "docker-ce-cli": ("docker_version", "5:"),
+    "containerd.io": ("docker_containerd_version", ""),
+    "docker-compose-plugin": ("docker_compose_version", ""),
+}
+
+defaults = Path(__file__).resolve().parent.parent.joinpath("defaults/main.yml").read_text()
+pins = dict(re.findall(r"^(docker_(?:\w+_)?version): (\S+)$", defaults, re.M))
+
+missing = []
+for distribution, suites in SUITES.items():
+    for suite, tag in suites.items():
+        for arch in ARCHES:
+            url = f"https://download.docker.com/linux/{distribution}/dists/{suite}/stable/binary-{arch}/Packages"
+            with urllib.request.urlopen(url, timeout=60) as response:
+                index = response.read().decode()
+            available = set(re.findall(r"^Package: (\S+)\n(?:.+\n)*?Version: (\S+)$", index, re.M))
+            for package, (variable, epoch) in PACKAGES.items():
+                wanted = f"{epoch}{pins[variable]}~{tag}~{suite}"
+                if (package, wanted) not in available:
+                    missing.append(f"{package}={wanted} ({arch})")
+
+for line in missing:
+    print(f"missing: {line}", file=sys.stderr)
+sys.exit(1 if missing else 0)

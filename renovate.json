@@ -1,0 +1,70 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
+  "labels": ["dependencies"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Docker Engine, read from Docker's apt repository; CI checks the other suites have it too",
+      "managerFilePatterns": ["/^defaults/main\\.yml$/"],
+      "matchStrings": ["docker_version: (?<currentValue>[0-9.]+-[0-9]+)"],
+      "depNameTemplate": "docker-ce",
+      "datasourceTemplate": "deb",
+      "versioningTemplate": "deb",
+      "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "extractVersionTemplate": "^5:(?<version>[0-9.]+-[0-9]+)~"
+    },
+    {
+      "customType": "regex",
+      "description": "containerd, read from Docker's apt repository",
+      "managerFilePatterns": ["/^defaults/main\\.yml$/"],
+      "matchStrings": ["docker_containerd_version: (?<currentValue>[0-9.]+-[0-9]+)"],
+      "depNameTemplate": "containerd.io",
+      "datasourceTemplate": "deb",
+      "versioningTemplate": "deb",
+      "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "extractVersionTemplate": "^(?<version>[0-9.]+-[0-9]+)~"
+    },
+    {
+      "customType": "regex",
+      "description": "The Compose plugin, read from Docker's apt repository",
+      "managerFilePatterns": ["/^defaults/main\\.yml$/"],
+      "matchStrings": ["docker_compose_version: (?<currentValue>[0-9.]+-[0-9]+)"],
+      "depNameTemplate": "docker-compose-plugin",
+      "datasourceTemplate": "deb",
+      "versioningTemplate": "deb",
+      "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "extractVersionTemplate": "^(?<version>[0-9.]+-[0-9]+)~"
+    },
+    {
+      "customType": "regex",
+      "description": "The release the README tells people to install",
+      "managerFilePatterns": ["/^README\\.md$/"],
+      "matchStrings": ["src: git\\+https://github\\.com/zapotocnylubos/ansible-role-docker\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"],
+      "depNameTemplate": "zapotocnylubos/ansible-role-docker",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The baseline role the tests apply beside this one",
+      "managerFilePatterns": ["/^requirements\\.yml$/"],
+      "matchStrings": ["src: git\\+https://github\\.com/zapotocnylubos/ansible-role-baseline\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"],
+      "depNameTemplate": "zapotocnylubos/ansible-role-baseline",
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Live-restore keeps containers running across a patch release only: a minor or major upgrade of the engine stops them, so it waits for a planned window",
+      "matchDepNames": ["docker-ce"],
+      "matchUpdateTypes": ["major", "minor"],
+      "addLabels": ["stops-containers"]
+    },
+    {
+      "description": "The tools only lint and test; batch their updates weekly",
+      "matchManagers": ["pip_requirements", "pip-compile", "github-actions"],
+      "groupName": "tooling",
+      "schedule": ["before 6am on monday"]
+    }
+  ]
+}

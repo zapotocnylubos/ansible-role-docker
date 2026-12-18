@@ -1,0 +1,217 @@
+---
+# The order matters on a host that already runs containers: daemon.json is written and live-restore turned on in the
+# running daemon before any package changes, since an upgrade restarts the daemon and, without live-restore, stops
+# every container. On a new host, daemon.json is in place before the daemon first starts.
+
+- name: Gather the facts the role needs
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+  when: ansible_facts.distribution is not defined
+
+- name: Check the platform and the settings
+  ansible.builtin.assert:
+    that:
+      - >-
+        (ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version in ['12', '13'])
+        or (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version == '24.04')
+      - docker_version is match('^[0-9]+(\.[0-9]+)+-[0-9]+$')
+      - docker_containerd_version is match('^[0-9]+(\.[0-9]+)+-[0-9]+$')
+      - docker_compose_version is match('^[0-9]+(\.[0-9]+)+-[0-9]+$')
+      - docker_daemon is mapping
+    fail_msg: >-
+      The role supports Debian 12 and 13 and Ubuntu 24.04, versions written as in Docker's repository without epoch
+      and suffix (29.10.2-1), and docker_daemon as a dictionary.
+    quiet: true
+
+- name: Look for the distribution's Docker packages
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    dpkg-query --show --showformat='${Package} ${db:Status-Status}\n' {{ _docker_conflicting | join(' ') }}
+    2>/dev/null | awk '$2 == "installed" {print $1}'
+  args:
+    executable: /bin/bash
+  register: docker_conflicting
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse to replace them
+  ansible.builtin.assert:
+    that:
+      - docker_conflicting.stdout_lines | length == 0
+    fail_msg: >-
+      {{ docker_conflicting.stdout_lines | join(', ') }} from the distribution would be replaced by Docker's packages,
+      which stops every container running on them. In a maintenance window, stop the containers, remove
+      {{ docker_conflicting.stdout_lines | join(' ') }} (apt-get remove; images and volumes in /var/lib/docker stay),
+      and apply again.
+    quiet: true
+
+# Another source for the same repository, such as the one Docker's instructions or another role wrote, makes apt
+# refuse to run when its Signed-By differs.
+- name: Look for other sources of Docker's repository
+  ansible.builtin.shell: >-
+    grep -lsE --exclude=docker.sources '^[^#]*download\.docker\.com'
+    /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
+  register: docker_other_sources
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse a source in sources.list itself
+  ansible.builtin.assert:
+    that:
+      - "'/etc/apt/sources.list' not in docker_other_sources.stdout_lines"
+    fail_msg: "/etc/apt/sources.list lists download.docker.com; remove that line, and the role adds its own source."
+    quiet: true
+
+- name: Remove the other sources
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ docker_other_sources.stdout_lines }}"
+
+# procps for the reload (systemd's ExecReload runs /bin/kill), apparmor for the profile that confines containers:
+# both are only recommended by Docker's packages, which are installed without recommends.
+- name: Install what Docker needs
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - procps
+      - apparmor
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install Docker's signing key
+  ansible.builtin.copy:
+    src: docker.asc
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add Docker's repository
+  ansible.builtin.template:
+    src: docker.sources.j2
+    dest: /etc/apt/sources.list.d/docker.sources
+    owner: root
+    group: root
+    mode: "0644"
+  register: docker_source
+
+- name: Look for dockerd
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: docker_dockerd
+
+- name: Create /etc/docker
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure the daemon
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ '/usr/bin/dockerd --validate --config-file %s' if docker_dockerd.stat.exists else omit }}"
+
+- name: Read the running daemon's state # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    systemctl is-active --quiet docker.service
+    && docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
+  register: docker_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# live-restore is one of the settings the daemon takes on a reload, without a restart.
+- name: Turn live-restore on in the running daemon
+  ansible.builtin.systemd_service:
+    name: docker.service
+    state: reloaded
+  when:
+    - docker_running.rc == 0
+    - docker_running.stdout.split()[0] == 'false'
+    - _docker_daemon['live-restore'] | bool
+    - not ansible_check_mode
+
+- name: Read the running daemon's state again # noqa: command-instead-of-module
+  ansible.builtin.command: docker info --format '{{ '{{' }}.LiveRestoreEnabled{{ '}}' }} {{ '{{' }}.ContainersRunning{{ '}}' }}'
+  register: docker_running_now
+  changed_when: false
+  check_mode: false
+  when: docker_running.rc == 0
+
+- name: Read the installed versions
+  ansible.builtin.command: >-
+    dpkg-query --show --showformat='${Package}=${Version}\n' docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  register: docker_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Compare the daemon's configuration with the one it runs
+  ansible.builtin.command: cmp --silent /etc/docker/daemon.json /etc/docker/.daemon.json.applied
+  register: docker_daemon_cmp
+  changed_when: docker_daemon_cmp.rc != 0
+  failed_when: false
+  check_mode: false
+
+# Without live-restore, a restart or an upgrade stops every container: that happens only when nothing runs.
+- name: Refuse to stop running containers
+  ansible.builtin.assert:
+    that:
+      - >-
+        docker_running.rc != 0
+        or docker_running_now.stdout.split()[0] == 'true'
+        or docker_running_now.stdout.split()[1] | int == 0
+        or (docker_daemon_cmp.rc == 0 and docker_installed.stdout_lines | sort == _docker_packages | sort)
+    fail_msg: >-
+      Applying this would restart Docker without live-restore and stop
+      {{ docker_running_now.stdout.split()[1] | default('the') }} running containers. Stop them in a maintenance
+      window first, or keep live-restore on.
+    quiet: true
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name: "{{ _docker_packages }}"
+    state: present
+    update_cache: "{{ docker_source is changed }}"
+    install_recommends: false
+    allow_downgrade: true
+  # In check mode on a new host, the repository is not in apt's lists yet.
+  when: not (ansible_check_mode and docker_source is changed)
+
+# Restarted whenever daemon.json differs from what the daemon last started with, not only when this run wrote it, so a
+# run that failed in between does not leave old settings running unnoticed.
+- name: Restart the daemon for its new settings
+  ansible.builtin.systemd_service:
+    name: docker.service
+    state: restarted
+  when:
+    - docker_daemon_cmp.rc != 0
+    - not ansible_check_mode
+
+- name: Remember the configuration the daemon runs
+  ansible.builtin.copy:
+    src: /etc/docker/daemon.json
+    dest: /etc/docker/.daemon.json.applied
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Run Docker
+  ansible.builtin.systemd_service:
+    name: docker.service
+    enabled: true
+    state: started
+  when: not ansible_check_mode

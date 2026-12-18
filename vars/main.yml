@@ -1,0 +1,40 @@
+---
+# The daemon settings every host gets, before docker_daemon is merged over them.
+_docker_daemon_defaults:
+  # A cap for containers that set no logging of their own; each compose service should still set one.
+  log-driver: json-file
+  log-opts:
+    max-size: 10m
+    max-file: "3"
+  # A daemon restart or a patch upgrade keeps containers running.
+  live-restore: true
+  # No process in a container gains privileges through setuid or file capabilities; a service that needs it sets
+  # security_opt no-new-privileges=false.
+  no-new-privileges: true
+  # Docker's own default spills into 192.168.0.0/16, where home networks and VPN routes live.
+  default-address-pools:
+    - base: 172.16.0.0/12
+      size: 24
+
+_docker_daemon: "{{ _docker_daemon_defaults | combine(docker_daemon, recursive=true) }}"
+
+_docker_distribution: "{{ ansible_facts.distribution | lower }}"
+_docker_suffix: >-
+  ~{{ _docker_distribution }}.{{ ansible_facts.distribution_version if _docker_distribution == 'ubuntu'
+      else ansible_facts.distribution_major_version }}~{{ ansible_facts.distribution_release }}
+_docker_packages:
+  - docker-ce=5:{{ docker_version }}{{ _docker_suffix }}
+  - docker-ce-cli=5:{{ docker_version }}{{ _docker_suffix }}
+  - containerd.io={{ docker_containerd_version }}{{ _docker_suffix }}
+  - docker-compose-plugin={{ docker_compose_version }}{{ _docker_suffix }}
+
+# Packages from the distribution that Docker's replace, or whose files collide with them. apt would remove them on
+# its own, stopping whatever runs on them; the role refuses instead and says how to move over.
+_docker_conflicting:
+  - docker.io
+  - docker-compose
+  - docker-buildx
+  - docker-doc
+  - podman-docker
+  - containerd
+  - runc

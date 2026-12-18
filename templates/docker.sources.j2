@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+Types: deb
+URIs: https://download.docker.com/linux/{{ _docker_distribution }}
+Suites: {{ ansible_facts.distribution_release }}
+Components: stable
+Signed-By: /etc/apt/keyrings/docker.asc

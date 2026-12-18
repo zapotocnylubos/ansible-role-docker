@@ -1,0 +1,171 @@
+# Ansible role: docker
+
+[![CI](https://github.com/zapotocnylubos/ansible-role-docker/actions/workflows/ci.yml/badge.svg)](https://github.com/zapotocnylubos/ansible-role-docker/actions/workflows/ci.yml)
+
+Docker Engine from Docker's own repository, at the versions you pin, set up so that restarting or upgrading it does
+not stop your containers. Use it for every host that runs containers, in a homelab or at a company.
+
+## What you get
+
+- **Exact versions.** docker-ce, containerd and the Compose plugin are installed at the versions you pin.
+  - Raising a pin upgrades and lowering it rolls back.
+  - Renovate proposes each new release as a pull request. CI checks that it exists for every platform and
+    architecture.
+- **Restarts that keep containers running.** With live-restore, restarting the daemon or upgrading to a new patch
+  release leaves running containers alone. The role also switches live-restore on in a running daemon before it
+  changes anything, so even the first apply on a host set up by hand stops nothing. It refuses any change that
+  would stop running containers.
+- **Safe defaults** in `daemon.json`:
+  - logs capped at 3 × 10 MB per container;
+  - no process in a container can gain privileges through setuid;
+  - networks drawn from `172.16.0.0/12`. Docker's default spills into `192.168.0.0/16`, where home networks and VPN
+    routes live.
+- **Docker's packages only, set up the same way on every host.**
+  - Docker's signing key is shipped with the role.
+  - A source for Docker's repository written by another tool is replaced, since a second one makes apt fail.
+  - Debian's own `docker.io` is never removed behind your back: the role stops and says how to move over.
+- Four variables. Safe to run again. Check mode reports no change on a host nobody touched.
+
+Nobody is added to the `docker` group, which amounts to root. Admins use `sudo docker`. The role does not deploy
+stacks, log in to registries, or install buildx, since a production host builds nothing.
+
+## Requirements
+
+- Debian 12 or 13, or Ubuntu 24.04, on amd64 or arm64.
+- `python3-apt` on the host for check mode. Debian's cloud images have it.
+
+## Install
+
+```yaml
+# requirements.yml
+roles:
+  - name: zapotocnylubos.docker
+    src: git+https://github.com/zapotocnylubos/ansible-role-docker.git
+    version: v1.0.0
+```
+
+The role needs no collection.
+
+## Quick start
+
+```yaml
+# playbook.yml
+- name: Docker hosts
+  hosts: docker
+  become: true
+  roles:
+    - zapotocnylubos.docker
+```
+
+That installs the role's pinned versions. To hold a fleet at versions of your own, set them in inventory:
+
+```yaml
+# group_vars/docker.yml
+docker_version: 29.10.2-1
+docker_containerd_version: 2.4.3-1
+docker_compose_version: 5.8.1-1
+```
+
+## Options
+
+| Variable                    | Default     | What it does                                                         |
+| --------------------------- | ----------- | -------------------------------------------------------------------- |
+| `docker_version`            | `29.10.2-1` | docker-ce and docker-ce-cli, as in Docker's repository without epoch and suffix. |
+| `docker_containerd_version` | `2.4.3-1`   | containerd.io.                                                       |
+| `docker_compose_version`    | `5.8.1-1`   | The Compose plugin.                                                  |
+| `docker_daemon`             | `{}`        | More `daemon.json` settings, merged over the role's own.            |
+
+The merge is recursive. Setting `log-opts: {max-size: 50m}` keeps `max-file`. A list such as
+`default-address-pools` is replaced whole. The role's own settings are in [`vars/main.yml`](vars/main.yml).
+
+## Upgrades and rollbacks
+
+Changing a pin and applying it is the planned window. What happens to running containers depends on the step:
+
+| Step                                       | Running containers                                      |
+| ------------------------------------------ | ------------------------------------------------------- |
+| A new patch release (29.10.1 → 29.10.2)    | keep running (live-restore)                              |
+| A new containerd                           | keep running                                            |
+| A new minor or major release (29.10 → 29.11) | may stop: Docker supports live-restore across patch releases only |
+| Back to the previous patch release         | keep running                                            |
+
+Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
+afterwards if they did stop.
+
+An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned
+version again. Unattended upgrades leave Docker alone where the baseline role is applied: it keeps Docker out of
+them.
+
+## Recipes
+
+**Allow a service to gain privileges.** A third-party image that relies on setuid (`sudo`, `su`, a setuid `ping`)
+needs to opt out, in its compose file:
+
+```yaml
+security_opt:
+  - no-new-privileges=false
+```
+
+**Other address pools**, if `172.16.0.0/12` clashes with a network you route to:
+
+```yaml
+docker_daemon:
+  default-address-pools:
+    - base: 10.200.0.0/16
+      size: 24
+```
+
+**Expose the engine's metrics** to the monitoring agent on the host itself:
+
+```yaml
+docker_daemon:
+  metrics-addr: 127.0.0.1:9323
+```
+
+Then add `http://127.0.0.1:9323/metrics` to `monitoring_agent_scrape_targets`.
+
+**With the other roles.** Apply this one after
+[`zapotocnylubos.baseline`](https://github.com/zapotocnylubos/ansible-role-baseline) and before
+[`zapotocnylubos.monitoring`](https://github.com/zapotocnylubos/ansible-role-monitoring):
+- The baseline's firewall filters the ports Docker publishes. Declare them in `baseline_firewall_open`. CI applies
+  both roles together and checks that an undeclared published port stays closed.
+- The monitoring agent finds Docker by its socket when the monitoring role is applied, and then joins the `docker`
+  group to read container logs and metrics. It reports a newer Docker release waiting in the repository as
+  UpgradePending after a week.
+
+## Good to know
+
+- **Switching from Debian's `docker.io`** stops its containers, so the role leaves that to you. In a window:
+  `docker ps` to note what runs, `apt-get remove docker.io containerd runc`, apply the role, then start the stacks
+  again. Images and volumes in `/var/lib/docker` stay.
+- **Hosts set up by hand** keep `docker0` and their existing networks on the subnets they already have. New
+  networks come from the role's pool, which skips subnets already in use.
+- **New log settings** apply to containers created after the change; running ones keep theirs until recreated.
+- **On a new host** `daemon.json` is in place before Docker first starts, so `docker0` takes its subnet from the
+  role's pool.
+- **AppArmor** is installed with Docker, so containers get Docker's default profile.
+
+## Development
+
+```sh
+bin/setup                   # the pinned tools in .venv, and the collections
+.venv/bin/yamllint .
+.venv/bin/ansible-lint
+bin/check-versions          # the pins exist for every platform and architecture
+.venv/bin/molecule test     # Debian 12 and 13 and Ubuntu 24.04 containers with Docker inside: needs Docker
+```
+
+Molecule runs Docker inside Debian 12, Debian 13 and Ubuntu 24.04 containers booted with systemd. It covers:
+- an upgrade from the previous release on a host set up by hand, with a container running and no live-restore,
+  that keeps the container running;
+- a new daemon setting and a rollback to the previous release, with the container still running;
+- the baseline role's firewall applied beside this Docker;
+- a source for Docker's repository written by another tool;
+- a host with Debian's `docker.io`, which the role must refuse;
+- idempotence, and check mode on new, older and converged hosts.
+
+Docker inside a container needs real Docker underneath, so this runs in CI rather than on rootless Podman.
+
+## License
+
+MIT

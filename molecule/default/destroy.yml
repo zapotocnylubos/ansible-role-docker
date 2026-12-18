@@ -1,0 +1,16 @@
+---
+- name: Destroy
+  hosts: stranger
+  gather_facts: false
+  tasks:
+    - name: Remove the containers
+      delegate_to: localhost
+      ansible.builtin.command: docker rm --force --volumes docker-trixie docker-bookworm docker-noble docker-legacy docker-stranger
+      changed_when: true
+      failed_when: false
+
+    - name: Remove the network
+      delegate_to: localhost
+      ansible.builtin.command: docker network rm {{ molecule_network }}
+      changed_when: true
+      failed_when: false

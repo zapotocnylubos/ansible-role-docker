@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  namespace: zapotocnylubos
+  role_name: docker
+  author: Luboš Zápotočný
+  description: Docker Engine from Docker's repository at pinned versions, with live-restore, log caps and safe address pools.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+    - name: Ubuntu
+      versions:
+        - noble
+  galaxy_tags:
+    - docker
+    - containers
+    - compose
+    - containerd
+dependencies: []

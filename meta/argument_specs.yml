@@ -1,0 +1,24 @@
+---
+argument_specs:
+  main:
+    short_description: Docker Engine from Docker's repository at pinned versions.
+    description:
+      - Docker Engine, containerd and the Compose plugin at exact versions, with live-restore so restarts and patch
+        upgrades keep containers running, log caps, no-new-privileges and address pools outside 192.168.0.0/16.
+    options:
+      docker_version:
+        type: str
+        default: 29.10.2-1
+        description: docker-ce and docker-ce-cli, as in Docker's repository without the epoch and the suffix.
+      docker_containerd_version:
+        type: str
+        default: 2.4.3-1
+        description: containerd.io, the same way.
+      docker_compose_version:
+        type: str
+        default: 5.8.1-1
+        description: docker-compose-plugin, the same way.
+      docker_daemon:
+        type: dict
+        default: {}
+        description: More daemon.json settings, merged recursively over the role's own.

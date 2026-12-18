@@ -1,0 +1,27 @@
+---
+- name: Converge the baseline beside Docker
+  hosts: trixie
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Apply the baseline role, whose firewall filters the ports Docker publishes
+      ansible.builtin.include_role:
+        name: zapotocnylubos.baseline
+      vars:
+        baseline_admins:
+          - name: molecule
+            keys:
+              - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAs1VPltUk52KyImR+51M/xNErjFJjXooHozBxBn77/+ molecule-admin
+        baseline_ssh_from:
+          - "{{ molecule_subnet }}"
+        baseline_firewall_open:
+          - port: 8080
+
+- name: Converge
+  hosts: hosts_under_test
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Apply the role
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"

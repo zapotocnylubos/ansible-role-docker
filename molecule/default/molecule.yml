@@ -1,0 +1,37 @@
+---
+# Debian 12 and 13 and Ubuntu 24.04 hosts, each a container booted with systemd and running Docker inside, on a network
+# of their own. Docker inside a container needs real Docker underneath: this runs in CI, not on rootless Podman.
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+ansible:
+  cfg:
+    defaults:
+      interpreter_python: /usr/bin/python3
+  executor:
+    backend: ansible-playbook
+    args:
+      ansible_playbook:
+        - --diff
+        - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory.yml
+  playbooks:
+    create: create.yml
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+    destroy: destroy.yml
+
+scenario:
+  name: default
+  test_sequence:
+    - dependency
+    - destroy
+    - create
+    - prepare
+    # Check mode on hosts where the role has not run: fresh ones, and one with an older Docker.
+    - check
+    - converge
+    - idempotence
+    - verify
+    - destroy

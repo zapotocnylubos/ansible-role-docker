@@ -1,0 +1,11 @@
+---
+# Exact versions, as in Docker's apt repository without the epoch and the distribution suffix: 29.10.2-1 installs
+# 5:29.10.2-1~debian.13~trixie on Debian 13. Raising one upgrades, lowering it rolls back; containers keep running
+# across a patch release. Renovate proposes each new one.
+docker_version: 29.10.2-1
+docker_containerd_version: 2.4.3-1
+docker_compose_version: 5.8.1-1
+
+# More daemon.json settings, merged over the role's own (see vars/main.yml), nested keys included: setting
+# log-opts.max-size keeps max-file.
+docker_daemon: {}

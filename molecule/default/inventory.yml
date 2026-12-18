@@ -1,0 +1,46 @@
+---
+all:
+  vars:
+    molecule_network: docker-test
+    molecule_subnet: 10.89.98.0/24
+    stranger_ip: 10.89.98.20
+    # The release before the pins, for the upgrade and the rollback.
+    previous_versions:
+      docker: 29.10.1-1
+      containerd: 2.4.2-4
+      compose: 5.8.0-1
+  children:
+    hosts_under_test:
+      vars: &containers
+        # On the groups, not on all: the implicit localhost that delegated tasks run on must stay local.
+        ansible_connection: community.docker.docker
+        ansible_host: "{{ container_name }}"
+      hosts:
+        # Upgraded from the previous release with a container running and no live-restore, as a host set up by hand
+        # is; also runs the baseline role's firewall.
+        trixie:
+          container_name: docker-trixie
+          container_ip: 10.89.98.13
+          molecule_image: docker.io/library/debian:13
+        bookworm:
+          container_name: docker-bookworm
+          container_ip: 10.89.98.12
+          molecule_image: docker.io/library/debian:12
+        # Has a source for Docker's repository that another tool wrote, with another Signed-By.
+        noble:
+          container_name: docker-noble
+          container_ip: 10.89.98.24
+          molecule_image: docker.io/library/ubuntu:24.04
+    others:
+      vars: *containers
+      hosts:
+        # Runs Debian's docker.io, which the role must refuse to replace.
+        legacy:
+          container_name: docker-legacy
+          container_ip: 10.89.98.30
+          molecule_image: docker.io/library/debian:13
+        # Probes published ports from outside.
+        stranger:
+          container_name: docker-stranger
+          container_ip: 10.89.98.20
+          molecule_image: docker.io/library/debian:13

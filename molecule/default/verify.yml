@@ -1,0 +1,282 @@
+---
+- name: Verify every host
+  hosts: hosts_under_test
+  become: true
+  gather_facts: true
+  vars:
+    suffix: >-
+      ~{{ ansible_facts.distribution | lower }}.{{ ansible_facts.distribution_version if ansible_facts.distribution == 'Ubuntu'
+          else ansible_facts.distribution_major_version }}~{{ ansible_facts.distribution_release }}
+  tasks:
+    - name: Read the installed versions
+      ansible.builtin.command: >-
+        dpkg-query --show --showformat='${Package}=${Version}\n'
+        docker-ce docker-ce-cli containerd.io docker-compose-plugin apparmor procps
+      register: verify_versions
+      changed_when: false
+
+    - name: Read the daemon's state
+      ansible.builtin.command: docker info --format '{{ '{{' }}json .{{ '}}' }}'
+      register: verify_info
+      changed_when: false
+
+    - name: Look for sources that would conflict with the role's
+      ansible.builtin.find:
+        paths: /etc/apt/sources.list.d
+        patterns: docker.list
+      register: verify_stale
+
+    - name: Check the versions and the daemon
+      ansible.builtin.assert:
+        that:
+          - "('docker-ce=5:' ~ docker_version ~ suffix) in verify_versions.stdout_lines"
+          - "('docker-ce-cli=5:' ~ docker_version ~ suffix) in verify_versions.stdout_lines"
+          - "('containerd.io=' ~ docker_containerd_version ~ suffix) in verify_versions.stdout_lines"
+          - "('docker-compose-plugin=' ~ docker_compose_version ~ suffix) in verify_versions.stdout_lines"
+          - verify_versions.stdout_lines | select('match', '^apparmor=') | list | length == 1
+          - (verify_info.stdout | from_json).LiveRestoreEnabled
+          - (verify_info.stdout | from_json).LoggingDriver == 'json-file'
+          - (verify_info.stdout | from_json).SecurityOptions | select('search', 'no-new-privileges') | list | length == 1
+          - verify_stale.files | length == 0
+        quiet: true
+      vars:
+        docker_version: 29.10.2-1
+        docker_containerd_version: 2.4.3-1
+        docker_compose_version: 5.8.1-1
+
+    - name: Build a busybox image where there is none
+      ansible.builtin.shell: |
+        set -eo pipefail
+        docker image inspect local/busybox >/dev/null 2>&1 && exit 0
+        dir=$(mktemp -d)
+        cp /bin/busybox "$dir/busybox"
+        tar -C "$dir" -c . | docker import -c 'ENTRYPOINT ["/busybox"]' - local/busybox
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Read no-new-privileges in a container, by default and opted out
+      ansible.builtin.command: docker run --rm {{ item }} local/busybox grep NoNewPrivs /proc/self/status
+      loop:
+        - ""
+        - --security-opt no-new-privileges=false
+      register: verify_nnp
+      changed_when: false
+
+    - name: Create a network
+      ansible.builtin.command: docker network create verify-pool
+      changed_when: true
+
+    - name: Read the networks' subnets
+      ansible.builtin.command: >-
+        docker network inspect bridge verify-pool --format '{{ '{{' }}(index .IPAM.Config 0).Subnet{{ '}}' }}'
+      register: verify_subnets
+      changed_when: false
+
+    - name: Check no-new-privileges and the address pool
+      ansible.builtin.assert:
+        that:
+          - verify_nnp.results[0].stdout is search('NoNewPrivs:\s+1')
+          - verify_nnp.results[1].stdout is search('NoNewPrivs:\s+0')
+          # A new network comes from the pool, never from 192.168.0.0/16, and does not overlap docker0.
+          - verify_subnets.stdout_lines[1] is match('^172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.0/24$')
+          - verify_subnets.stdout_lines[1] != verify_subnets.stdout_lines[0]
+          - not verify_subnets.stdout_lines[1].startswith('172.17.')
+        fail_msg: "{{ verify_nnp.results | map(attribute='stdout') | list }} {{ verify_subnets.stdout_lines }}"
+        quiet: true
+
+    - name: Write a Compose stack
+      ansible.builtin.copy:
+        dest: /root/stack/compose.yml
+        mode: "0644"
+        content: |
+          name: verify
+          services:
+            web:
+              image: local/busybox
+              command:
+                - httpd
+                - -f
+                - -p
+                - "80"
+              healthcheck:
+                test:
+                  - CMD
+                  - /busybox
+                  - nc
+                  - -z
+                  - 127.0.0.1
+                  - "80"
+                interval: 2s
+                retries: 10
+            client:
+              image: local/busybox
+              command:
+                - sleep
+                - "1000000"
+              depends_on:
+                web:
+                  condition: service_healthy
+
+    - name: Start the stack and wait for it
+      ansible.builtin.command: docker compose --project-directory /root/stack up --detach --wait
+      changed_when: true
+
+    - name: Remove the stack and the network
+      ansible.builtin.shell: docker compose --project-directory /root/stack down && docker network rm verify-pool
+      changed_when: true
+
+- name: Verify the upgrade, the baseline's firewall, a new setting and a rollback
+  hosts: trixie
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the container started before the role
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.Id{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }}' keeper
+      register: verify_keeper
+      changed_when: false
+
+    - name: Read its start from before
+      ansible.builtin.slurp:
+        src: /root/keeper
+      register: verify_keeper_before
+
+    # Upgraded from the previous release, which ran without live-restore: the container is the same one, never restarted.
+    - name: Check that it survived the upgrade
+      ansible.builtin.assert:
+        that:
+          - verify_keeper.stdout == (verify_keeper_before.content | b64decode | trim)
+        fail_msg: "before: {{ verify_keeper_before.content | b64decode | trim }}, now: {{ verify_keeper.stdout }}"
+        quiet: true
+
+    - name: Publish 8080, which the baseline's firewall opens, and 8081, which it does not
+      ansible.builtin.command: docker run --detach --name web{{ item }} --publish {{ item }}:80 local/busybox httpd -f -p 80
+      loop:
+        - 8080
+        - 8081
+      changed_when: true
+
+    - name: Reach the declared port from outside
+      delegate_to: localhost
+      ansible.builtin.command: docker exec docker-stranger nc -z -w 3 {{ container_ip }} 8080
+      register: verify_8080
+      until: verify_8080.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: false
+
+    - name: Try the undeclared one
+      delegate_to: localhost
+      ansible.builtin.command: docker exec docker-stranger nc -z -w 3 {{ container_ip }} 8081
+      register: verify_8081
+      changed_when: false
+      failed_when: verify_8081.rc == 0
+
+    - name: Add a daemon setting
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        docker_daemon:
+          labels:
+            - molecule
+          log-opts:
+            max-size: 20m
+
+    - name: Read the daemon and the container after the restart
+      ansible.builtin.shell: >-
+        docker info --format '{{ '{{' }}json .Labels{{ '}}' }}';
+        docker inspect --format '{{ '{{' }}.Id{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }}' keeper;
+        cat /etc/docker/daemon.json
+      register: verify_setting
+      changed_when: false
+
+    - name: Check the setting and the container
+      ansible.builtin.assert:
+        that:
+          - verify_setting.stdout_lines[0] is search('molecule')
+          - verify_setting.stdout_lines[1] == verify_keeper.stdout
+          # Merged, not replaced: max-file stays beside the new max-size.
+          - >-
+            (verify_setting.stdout_lines[2:] | join('\n') | from_json)['log-opts'] == {'max-size': '20m', 'max-file': '3'}
+        quiet: true
+
+    - name: Roll back to the previous release
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        docker_version: "{{ previous_versions.docker }}"
+        docker_containerd_version: "{{ previous_versions.containerd }}"
+        docker_compose_version: "{{ previous_versions.compose }}"
+
+    - name: Read the version and the container after the rollback
+      ansible.builtin.shell: >-
+        dpkg-query --show --showformat='${Version}' docker-ce; echo;
+        docker inspect --format '{{ '{{' }}.Id{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }} {{ '{{' }}.State.Running{{ '}}' }}' keeper
+      register: verify_rollback
+      changed_when: false
+
+    - name: Check the rollback
+      ansible.builtin.assert:
+        that:
+          - verify_rollback.stdout_lines[0] == '5:' ~ previous_versions.docker ~ '~debian.13~trixie'
+          - verify_rollback.stdout_lines[1] == verify_keeper.stdout ~ ' true'
+        fail_msg: "{{ verify_rollback.stdout_lines }}"
+        quiet: true
+
+    - name: Return to the pins
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+- name: Verify drift detection
+  hosts: localhost
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+  tasks:
+    - name: Run the converge in check mode
+      ansible.builtin.command: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml --check
+      register: verify_check
+      changed_when: false
+
+    - name: Check that it found no drift
+      ansible.builtin.assert:
+        that:
+          - >-
+            verify_check.stdout | regex_findall('(?m)^(trixie|bookworm|noble) +: ok=[0-9]+ +changed=0 ') | length == 3
+        fail_msg: "{{ verify_check.stdout_lines[-40:] }}"
+        quiet: true
+
+- name: Verify that the role refuses to replace Debian's Docker
+  hosts: legacy
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Apply the role
+      block:
+        - name: Apply the role over docker.io
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+        - name: The role should not have got here
+          ansible.builtin.fail:
+            msg: The role replaced docker.io
+      rescue:
+        - name: Check the refusal
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('docker.io from the distribution would be replaced')
+            quiet: true
+
+    - name: Read whether docker.io is still installed
+      ansible.builtin.command: dpkg-query --show --showformat='${db:Status-Status}' docker.io
+      register: verify_legacy
+      changed_when: false
+
+    - name: Check that docker.io was left alone
+      ansible.builtin.assert:
+        that:
+          - verify_legacy.stdout == 'installed'
+        quiet: true
