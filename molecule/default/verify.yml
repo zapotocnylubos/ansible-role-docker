@@ -103,14 +103,17 @@
                 - -f
                 - -p
                 - "80"
+                - -h
+                - /etc
               healthcheck:
                 test:
                   - CMD
                   - /busybox
-                  - nc
-                  - -z
-                  - 127.0.0.1
-                  - "80"
+                  - wget
+                  - -q
+                  - -O
+                  - /dev/null
+                  - http://127.0.0.1/hostname
                 interval: 2s
                 retries: 10
             client:
