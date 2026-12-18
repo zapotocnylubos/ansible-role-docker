@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-18)
 
 - Docker Engine, containerd and the Compose plugin from Docker's repository at exact versions, with the signing key
   shipped, on Debian 12 and 13 and Ubuntu 24.04. Raising or lowering a pin changes the release, with the stacks stopped.
