@@ -156,6 +156,37 @@
         fail_msg: "before: {{ verify_keeper_before.content | b64decode | trim }}, now: {{ verify_keeper.stdout }}"
         quiet: true
 
+    # A container that lived through the upgrade must still restart, as after a crash with a restart policy.
+    - name: Restart the container that lived through the upgrade
+      ansible.builtin.command: docker restart keeper
+      register: verify_keeper_restart
+      changed_when: true
+      failed_when: false
+
+    - name: Show the daemon's log when it does not restart
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        ls -la /run/containerd/runc/moby/ 2>&1;
+        journalctl --unit docker.service --unit containerd.service --no-pager --since -10min | grep -iE 'keeper|shim|runc|error' | tail -40
+      args:
+        executable: /bin/bash
+      register: verify_keeper_log
+      changed_when: false
+      failed_when: false
+      when: verify_keeper_restart.rc != 0
+
+    - name: Check that it restarted
+      ansible.builtin.assert:
+        that:
+          - verify_keeper_restart.rc == 0
+        fail_msg: "{{ verify_keeper_restart.stderr_lines + (verify_keeper_log.stdout_lines | default([])) }}"
+        quiet: true
+
+    - name: Read the container's new start
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.Id{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }}' keeper
+      register: verify_keeper
+      changed_when: false
+
     - name: Publish 8080, which the baseline's firewall opens, and 8081, which it does not
       ansible.builtin.command: docker run --detach --name web{{ item }} --publish {{ item }}:80 local/busybox httpd -f -p 80
       loop:
