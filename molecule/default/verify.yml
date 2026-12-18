@@ -211,7 +211,8 @@
       ansible.builtin.command: docker run --detach --restart unless-stopped --name restarter local/busybox sleep 1000000
       changed_when: true
 
-    # A rollback is not covered by live-restore: it stops containers, and those with a restart policy start again.
+    # A rollback is not covered by live-restore. apt replaces containerd while the daemon restarts, so containers stop
+    # and stay stopped, restart policy or not; the way back is to start them again.
     - name: Roll back to the previous release
       ansible.builtin.include_role:
         name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
@@ -220,32 +221,22 @@
         docker_containerd_version: "{{ previous_versions.containerd }}"
         docker_compose_version: "{{ previous_versions.compose }}"
 
-    - name: Read the version and the container after the rollback
+    - name: Start the containers again, as the README says
+      ansible.builtin.command: docker start restarter keeper
+      changed_when: true
+
+    - name: Read the version and the containers after the rollback
       ansible.builtin.shell: >-
         dpkg-query --show --showformat='${Version}' docker-ce; echo;
-        docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' restarter
+        docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' restarter keeper
       register: verify_rollback
       changed_when: false
-      # A restart policy acts once the daemon is back, with a short backoff.
-      until: verify_rollback.stdout_lines[1] | default('') == 'true'
-      retries: 15
-      delay: 2
-      failed_when: false
-
-    - name: Show the containers and the daemon's log after the rollback
-      ansible.builtin.shell: >-
-        docker ps --all --format '{{ '{{' }}.Names{{ '}}' }} {{ '{{' }}.Status{{ '}}' }}';
-        journalctl --unit docker.service --unit containerd.service --no-pager --since -5min | tail -60
-      register: verify_rollback_log
-      changed_when: false
-      when: verify_rollback.stdout_lines[1] | default('') != 'true'
 
     - name: Check the rollback
       ansible.builtin.assert:
         that:
-          - verify_rollback.stdout_lines[0] == '5:' ~ previous_versions.docker ~ '~debian.13~trixie'
-          - verify_rollback.stdout_lines[1] == 'true'
-        fail_msg: "{{ verify_rollback.stdout_lines + (verify_rollback_log.stdout_lines | default([])) }}"
+          - verify_rollback.stdout_lines == ['5:' ~ previous_versions.docker ~ '~debian.13~trixie', 'true', 'true']
+        fail_msg: "{{ verify_rollback.stdout_lines }}"
         quiet: true
 
     - name: Return to the pins

@@ -88,10 +88,11 @@ Changing a pin and applying it is the planned window. What happens to running co
 | A new patch release (29.10.1 → 29.10.2)    | keep running (live-restore)                              |
 | A new containerd                           | keep running                                            |
 | A new minor or major release (29.10 → 29.11) | may stop: Docker supports live-restore across patch releases only |
-| Back to the previous patch release         | stop; those with a restart policy start again           |
+| Back to the previous patch release         | stop, and stay stopped until started again              |
 
-Every Compose service should have a restart policy (`restart: unless-stopped`), so it comes back after a rollback or
-a larger upgrade on its own. Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
+**The way back** is to lower the pins, apply, and start the stacks again with `docker compose up --detach` in each
+stack's directory. During a downgrade apt replaces containerd while the daemon restarts, so containers stop, and
+not even a restart policy brings them back. Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
 afterwards if they did stop.
 
 An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned
