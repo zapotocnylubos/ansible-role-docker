@@ -20,7 +20,7 @@
       ansible.builtin.shell: |
         set -e
         install -m 0755 -d /etc/apt/keyrings
-        cp /dev/stdin /etc/apt/keyrings/docker.asc <<'KEY'
+        install -m 0644 /dev/stdin /etc/apt/keyrings/docker.asc <<'KEY'
         {{ lookup('ansible.builtin.file', '../../files/docker.asc') }}
         KEY
         printf 'Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: trixie\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
@@ -65,7 +65,7 @@
       ansible.builtin.shell: |
         set -e
         install -m 0755 -d /etc/apt/keyrings
-        cp /dev/stdin /etc/apt/keyrings/other-docker.asc <<'KEY'
+        install -m 0644 /dev/stdin /etc/apt/keyrings/other-docker.asc <<'KEY'
         {{ lookup('ansible.builtin.file', '../../files/docker.asc') }}
         KEY
         echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/other-docker.asc] https://download.docker.com/linux/ubuntu noble stable' \
