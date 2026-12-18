@@ -3,7 +3,7 @@
 [![CI](https://github.com/zapotocnylubos/ansible-role-docker/actions/workflows/ci.yml/badge.svg)](https://github.com/zapotocnylubos/ansible-role-docker/actions/workflows/ci.yml)
 
 Docker Engine from Docker's own repository, at the versions you pin, set up so that restarting or upgrading it does
-not stop your containers. Use it for every host that runs containers, in a homelab or at a company.
+not stop your containers. Use it for every host that runs containers, from one server to a fleet.
 
 ## What you get
 
@@ -42,7 +42,7 @@ stacks, log in to registries, or install buildx, since a production host builds 
 roles:
   - name: zapotocnylubos.docker
     src: git+https://github.com/zapotocnylubos/ansible-role-docker.git
-    version: v1.0.0
+    version: v1.0.1
 ```
 
 The role needs no collection.

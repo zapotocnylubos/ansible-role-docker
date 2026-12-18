@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-18)
+
+- Docs: one wording for the size of a setup, from one server to a fleet.
+
 ## 1.0.0 (2026-12-18)
 
 - Docker Engine, containerd and the Compose plugin from Docker's repository at exact versions, with the signing key
