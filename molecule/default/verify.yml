@@ -319,7 +319,8 @@
     - name: Check that the drift shows
       ansible.builtin.assert:
         that:
-          - verify_drift.stdout is search('bookworm +: ok=[0-9]+ +changed=[1-9]')
+          - >-
+            verify_drift.stdout is search('bookworm +: ok=[0-9]+ +changed=[1-9]')
         fail_msg: "{{ verify_drift.stdout_lines[-30:] }}"
         quiet: true
 
