@@ -9,7 +9,8 @@
       ansible.builtin.command: docker network create --subnet {{ molecule_subnet }} {{ molecule_network }}
       changed_when: true
 
-    # systemd as PID 1, the way a server runs; python3 for Ansible. Privileged, for Docker and nftables inside, with
+    # systemd as PID 1, the way a server runs; python3 for Ansible. The image's policy-rc.d, which stops packages from
+    # starting services, goes: an upgrade must restart Docker the way it does on a server. Privileged, for Docker and nftables inside, with
     # Docker's storage on a volume rather than on the container's own overlay.
     - name: Boot a container with systemd
       delegate_to: localhost
@@ -20,7 +21,7 @@
         --volume /var/lib/docker --volume /var/lib/containerd
         --tmpfs /run --tmpfs /run/lock
         {{ molecule_image }}
-        bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+        bash -c "rm -f /usr/sbin/policy-rc.d && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
         systemd systemd-sysv dbus python3 python3-apt sudo ca-certificates && exec /sbin/init"
       changed_when: true
 
