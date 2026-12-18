@@ -226,13 +226,26 @@
         docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' restarter
       register: verify_rollback
       changed_when: false
+      # A restart policy acts once the daemon is back, with a short backoff.
+      until: verify_rollback.stdout_lines[1] | default('') == 'true'
+      retries: 15
+      delay: 2
+      failed_when: false
+
+    - name: Show the containers and the daemon's log after the rollback
+      ansible.builtin.shell: >-
+        docker ps --all --format '{{ '{{' }}.Names{{ '}}' }} {{ '{{' }}.Status{{ '}}' }}';
+        journalctl --unit docker.service --unit containerd.service --no-pager --since -5min | tail -60
+      register: verify_rollback_log
+      changed_when: false
+      when: verify_rollback.stdout_lines[1] | default('') != 'true'
 
     - name: Check the rollback
       ansible.builtin.assert:
         that:
           - verify_rollback.stdout_lines[0] == '5:' ~ previous_versions.docker ~ '~debian.13~trixie'
           - verify_rollback.stdout_lines[1] == 'true'
-        fail_msg: "{{ verify_rollback.stdout_lines }}"
+        fail_msg: "{{ verify_rollback.stdout_lines + (verify_rollback_log.stdout_lines | default([])) }}"
         quiet: true
 
     - name: Return to the pins
