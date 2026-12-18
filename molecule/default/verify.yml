@@ -185,7 +185,7 @@
       vars:
         docker_daemon:
           labels:
-            - molecule
+            - role=molecule
           log-opts:
             max-size: 20m
 
@@ -200,7 +200,7 @@
     - name: Check the setting and the container
       ansible.builtin.assert:
         that:
-          - verify_setting.stdout_lines[0] is search('molecule')
+          - verify_setting.stdout_lines[0] is search('role=molecule')
           - verify_setting.stdout_lines[1] == verify_keeper.stdout
           # Merged, not replaced: max-file stays beside the new max-size.
           - >-
