@@ -88,9 +88,10 @@ Changing a pin and applying it is the planned window. What happens to running co
 | A new patch release (29.10.1 → 29.10.2)    | keep running (live-restore)                              |
 | A new containerd                           | keep running                                            |
 | A new minor or major release (29.10 → 29.11) | may stop: Docker supports live-restore across patch releases only |
-| Back to the previous patch release         | keep running                                            |
+| Back to the previous patch release         | stop; those with a restart policy start again           |
 
-Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
+Every Compose service should have a restart policy (`restart: unless-stopped`), so it comes back after a rollback or
+a larger upgrade on its own. Renovate labels a minor or major engine update `stops-containers`. Apply it in a window, and restart the stacks
 afterwards if they did stop.
 
 An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned

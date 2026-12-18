@@ -207,6 +207,11 @@
             (verify_setting.stdout_lines[2:] | join('\n') | from_json)['log-opts'] == {'max-size': '20m', 'max-file': '3'}
         quiet: true
 
+    - name: Run a container with a restart policy, as a Compose service has
+      ansible.builtin.command: docker run --detach --restart unless-stopped --name restarter local/busybox sleep 1000000
+      changed_when: true
+
+    # A rollback is not covered by live-restore: it stops containers, and those with a restart policy start again.
     - name: Roll back to the previous release
       ansible.builtin.include_role:
         name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
@@ -218,7 +223,7 @@
     - name: Read the version and the container after the rollback
       ansible.builtin.shell: >-
         dpkg-query --show --showformat='${Version}' docker-ce; echo;
-        docker inspect --format '{{ '{{' }}.Id{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }} {{ '{{' }}.State.Running{{ '}}' }}' keeper
+        docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' restarter
       register: verify_rollback
       changed_when: false
 
@@ -226,7 +231,7 @@
       ansible.builtin.assert:
         that:
           - verify_rollback.stdout_lines[0] == '5:' ~ previous_versions.docker ~ '~debian.13~trixie'
-          - verify_rollback.stdout_lines[1] == verify_keeper.stdout ~ ' true'
+          - verify_rollback.stdout_lines[1] == 'true'
         fail_msg: "{{ verify_rollback.stdout_lines }}"
         quiet: true
 
