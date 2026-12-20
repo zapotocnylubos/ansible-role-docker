@@ -15,7 +15,7 @@ not stop your containers. Use it for every host that runs containers, from one s
   running containers alone. The role switches live-restore on in a running daemon before it changes anything, so
   even the first apply on a host set up by hand stops nothing. It refuses what running containers would not
   survive: a daemon coming back without live-restore, or a new or older engine under them. Those wait for a
-  maintenance window; see [Upgrades and rollbacks](#upgrades-and-rollbacks).
+  maintenance window; see [Upgrading and rolling back](#upgrading-and-rolling-back).
 - **Safe defaults** in `daemon.json`:
   - logs capped at 3 × 10 MB per container;
   - no process in a container can gain privileges through setuid;
@@ -79,7 +79,7 @@ docker_compose_version: 5.8.1-1
 The merge is recursive. Setting `log-opts: {max-size: 50m}` keeps `max-file`. A list such as
 `default-address-pools` is replaced whole. The role's own settings are in [`vars/main.yml`](vars/main.yml).
 
-## Upgrades and rollbacks
+## Upgrading and rolling back
 
 A new engine or containerd release, or a rollback to an earlier one, happens in a maintenance window:
 
