@@ -133,6 +133,24 @@
       ansible.builtin.shell: docker compose --project-directory /root/stack down && docker network rm verify-pool
       changed_when: true
 
+- name: Verify the engine's metrics, as the README's recipe sets them
+  hosts: noble
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Fetch the metrics
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9323/metrics
+        return_content: true
+      register: verify_metrics
+
+    - name: Check that the engine reports itself
+      ansible.builtin.assert:
+        that:
+          - verify_metrics.content is search('(?m)^engine_daemon_engine_info\\{')
+        fail_msg: "{{ verify_metrics.content[:2000] }}"
+        quiet: true
+
 - name: Verify the takeover, the baseline's firewall, a new setting, a rollback and an upgrade
   hosts: trixie
   become: true
@@ -392,4 +410,28 @@
       ansible.builtin.assert:
         that:
           - verify_legacy.stdout == 'installed'
+        quiet: true
+
+# The containers the tests left running ran the whole way: none restarted by Docker or killed for memory.
+- name: Verify that the containers kept running
+  hosts: hosts_under_test
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read every container
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        docker ps --all --quiet | xargs --no-run-if-empty docker inspect
+        --format '{{ '{{' }}.Name{{ '}}' }} {{ '{{' }}.State.Running{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}
+        {{ '{{' }}.State.OOMKilled{{ '}}' }}'
+      args:
+        executable: /bin/bash
+      register: verify_containers
+      changed_when: false
+
+    - name: Check that they run, never restarted or killed for memory
+      ansible.builtin.assert:
+        that:
+          - verify_containers.stdout_lines | reject('match', '^/\\S+ true 0 false$') | list | length == 0
+        fail_msg: "{{ verify_containers.stdout_lines }}"
         quiet: true

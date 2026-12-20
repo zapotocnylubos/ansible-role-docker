@@ -42,7 +42,7 @@ stacks, log in to registries, or install buildx, since a production host builds 
 roles:
   - name: zapotocnylubos.docker
     src: git+https://github.com/zapotocnylubos/ansible-role-docker.git
-    version: v1.0.1
+    version: v1.0.2
 ```
 
 The role needs no collection.
@@ -125,7 +125,13 @@ docker_daemon:
   metrics-addr: 127.0.0.1:9323
 ```
 
-Then add `http://127.0.0.1:9323/metrics` to `monitoring_agent_scrape_targets`.
+Then have the monitoring role scrape it:
+
+```yaml
+monitoring_agent_scrape_targets:
+  - name: docker
+    url: http://127.0.0.1:9323/metrics
+```
 
 **With the other roles.** Apply this one after
 [`zapotocnylubos.baseline`](https://github.com/zapotocnylubos/ansible-role-baseline) and before
@@ -170,13 +176,15 @@ Molecule runs Docker inside Debian 12, Debian 13 and Ubuntu 24.04 containers boo
 - taking over a host set up by hand, with a container running and no live-restore: the container keeps running
   through the daemon's restart, and restarts normally afterwards;
 - a new daemon setting, with the container still running;
+- the engine's metrics on `127.0.0.1:9323`, set through `docker_daemon` as the recipe does;
 - refusing a new or older engine under running containers, and a rollback and an upgrade with the stacks stopped;
 - refusing to restart the daemon without live-restore under running containers, and check mode reporting what that
   refused run left behind;
 - the baseline role's firewall applied beside this Docker, filtering the ports it publishes;
 - a source for Docker's repository written by another tool;
 - a host with Debian's `docker.io`, which the role must refuse;
-- idempotence, and check mode on new, hand-built and converged hosts.
+- idempotence, and check mode on new, hand-built and converged hosts;
+- at the end, every container still running, never restarted by Docker and never killed for memory.
 
 Docker inside a container needs real Docker underneath, so this runs in CI rather than on rootless Podman.
 

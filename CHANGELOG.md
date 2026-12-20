@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (2026-12-20)
+
+- Docs: the metrics recipe gives the monitoring role its scrape target as `{name, url}`, the shape it takes. Tests
+  only otherwise: the recipe's metrics endpoint, and the containers left running at the end of the tests. An upgrade
+  changes nothing on a running host.
+
 ## 1.0.1 (2026-12-18)
 
 - Docs: one wording for the size of a setup, from one server to a fleet.

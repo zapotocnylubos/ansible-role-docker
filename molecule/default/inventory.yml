@@ -26,11 +26,14 @@ all:
           container_name: docker-test-bookworm
           container_ip: 10.89.98.12
           molecule_image: debian:12
-        # Has a source for Docker's repository that another tool wrote, with another Signed-By.
+        # Has a source for Docker's repository that another tool wrote, with another Signed-By. Exposes the engine's
+        # metrics, as the README's recipe does.
         noble:
           container_name: docker-test-noble
           container_ip: 10.89.98.24
           molecule_image: ubuntu:24.04
+          docker_daemon:
+            metrics-addr: 127.0.0.1:9323
     others:
       vars: *containers
       hosts:
