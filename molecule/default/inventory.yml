@@ -19,28 +19,28 @@ all:
         # Docker set up by hand, with a container running and no live-restore, which the role takes over without
         # stopping it; also runs the baseline role's firewall.
         trixie:
-          container_name: docker-trixie
+          container_name: docker-test-trixie
           container_ip: 10.89.98.13
-          molecule_image: docker.io/library/debian:13
+          molecule_image: debian:13
         bookworm:
-          container_name: docker-bookworm
+          container_name: docker-test-bookworm
           container_ip: 10.89.98.12
-          molecule_image: docker.io/library/debian:12
+          molecule_image: debian:12
         # Has a source for Docker's repository that another tool wrote, with another Signed-By.
         noble:
-          container_name: docker-noble
+          container_name: docker-test-noble
           container_ip: 10.89.98.24
-          molecule_image: docker.io/library/ubuntu:24.04
+          molecule_image: ubuntu:24.04
     others:
       vars: *containers
       hosts:
         # Runs Debian's docker.io, which the role must refuse to replace.
         legacy:
-          container_name: docker-legacy
+          container_name: docker-test-legacy
           container_ip: 10.89.98.30
-          molecule_image: docker.io/library/debian:13
+          molecule_image: debian:13
         # Probes published ports from outside.
         stranger:
-          container_name: docker-stranger
+          container_name: docker-test-stranger
           container_ip: 10.89.98.20
-          molecule_image: docker.io/library/debian:13
+          molecule_image: debian:13

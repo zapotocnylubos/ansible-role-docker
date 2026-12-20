@@ -163,13 +163,17 @@ bin/check-versions          # the pins exist for every platform and architecture
 ```
 
 Molecule runs Docker inside Debian 12, Debian 13 and Ubuntu 24.04 containers booted with systemd. It covers:
+- the pinned versions installed, with live-restore on and the `json-file` log driver;
+- `no-new-privileges` by default, and a container opting out of it;
+- new networks taken from the address pool, clear of `docker0`;
+- a Compose stack started with `docker compose up --wait`;
 - taking over a host set up by hand, with a container running and no live-restore: the container keeps running
   through the daemon's restart, and restarts normally afterwards;
 - a new daemon setting, with the container still running;
 - refusing a new or older engine under running containers, and a rollback and an upgrade with the stacks stopped;
 - refusing to restart the daemon without live-restore under running containers, and check mode reporting what that
   refused run left behind;
-- the baseline role's firewall applied beside this Docker;
+- the baseline role's firewall applied beside this Docker, filtering the ports it publishes;
 - a source for Docker's repository written by another tool;
 - a host with Debian's `docker.io`, which the role must refuse;
 - idempotence, and check mode on new, hand-built and converged hosts.

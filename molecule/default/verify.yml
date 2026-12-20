@@ -197,7 +197,7 @@
 
     - name: Reach the declared port from outside
       delegate_to: localhost
-      ansible.builtin.command: docker exec docker-stranger nc -z -w 3 {{ container_ip }} 8080
+      ansible.builtin.command: docker exec docker-test-stranger nc -z -w 3 {{ container_ip }} 8080
       register: verify_8080
       until: verify_8080.rc == 0
       retries: 5
@@ -206,7 +206,7 @@
 
     - name: Try the undeclared one
       delegate_to: localhost
-      ansible.builtin.command: docker exec docker-stranger nc -z -w 3 {{ container_ip }} 8081
+      ansible.builtin.command: docker exec docker-test-stranger nc -z -w 3 {{ container_ip }} 8081
       register: verify_8081
       changed_when: false
       failed_when: verify_8081.rc == 0

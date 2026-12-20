@@ -5,7 +5,7 @@
   tasks:
     - name: Remove the containers
       delegate_to: localhost
-      ansible.builtin.command: docker rm --force --volumes docker-trixie docker-bookworm docker-noble docker-legacy docker-stranger
+      ansible.builtin.command: docker rm --force --volumes docker-test-trixie docker-test-bookworm docker-test-noble docker-test-legacy docker-test-stranger
       changed_when: true
       failed_when: false
 
