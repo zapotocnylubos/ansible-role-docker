@@ -42,7 +42,7 @@ stacks, log in to registries, or install buildx, since a production host builds 
 roles:
   - name: zapotocnylubos.docker
     src: git+https://github.com/zapotocnylubos/ansible-role-docker.git
-    version: v1.0.2
+    version: v1.0.3
 ```
 
 The role needs no collection.
@@ -95,9 +95,10 @@ command. Renovate labels engine and containerd updates `needs-window`.
 Live-restore does cover the daemon restarting on the same release: for new settings, or after a crash. Containers
 keep running, and restart normally afterwards.
 
-An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply, which installs the pinned
-version again once nothing runs. Unattended upgrades leave Docker alone where the baseline role is applied: it keeps
-Docker out of them.
+An `apt upgrade` by hand that moves Docker past its pin is undone by the next apply in a window: with the stacks
+running it refuses, as for any change of the engine; with them stopped it installs the pinned version again. Stacks
+that ran through the hand upgrade were already left on the new engine; recreating them in that window fixes them.
+Unattended upgrades leave Docker alone where the baseline role is applied: it keeps Docker out of them.
 
 ## Recipes
 
@@ -178,11 +179,14 @@ Molecule runs Docker inside Debian 12, Debian 13 and Ubuntu 24.04 containers boo
 - a new daemon setting, with the container still running;
 - the engine's metrics on `127.0.0.1:9323`, set through `docker_daemon` as the recipe does;
 - refusing a new or older engine under running containers, and a rollback and an upgrade with the stacks stopped;
+- Docker upgraded by hand past its pin: the next apply refuses while the stacks run, and with them stopped installs
+  the pinned version again;
 - refusing to restart the daemon without live-restore under running containers, and check mode reporting what that
   refused run left behind;
 - the baseline role's firewall applied beside this Docker, filtering the ports it publishes;
 - a source for Docker's repository written by another tool;
-- a host with Debian's `docker.io`, which the role must refuse;
+- a host with Debian's `docker.io`, which the role must refuse, and the move-over its message gives: the image, the
+  volume and the container from `docker.io` working on Docker's packages;
 - idempotence, and check mode on new, hand-built and converged hosts;
 - at the end, every container still running, never restarted by Docker and never killed for memory.
 

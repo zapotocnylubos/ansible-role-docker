@@ -278,18 +278,72 @@
               - ansible_failed_result.msg is search('which then fail at their next restart')
             quiet: true
 
-    # The README's way: stop the stacks, change the pins, apply, start the stacks. Down to the previous release and
-    # back up to the pins.
-    - name: Change the release with the containers stopped
+    # The README's way: stop the stacks, change the pins, apply, start the stacks. Down to the previous release here,
+    # and back up to the pins at the end.
+    - name: Roll back with the containers stopped
       ansible.builtin.include_tasks: change-release.yml
-      loop:
-        - docker_version: "{{ previous_versions.docker }}"
+      vars:
+        release: &previous
+          docker_version: "{{ previous_versions.docker }}"
           docker_containerd_version: "{{ previous_versions.containerd }}"
           docker_compose_version: "{{ previous_versions.compose }}"
-        - "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml')
-              | from_yaml }}"
-      loop_control:
-        loop_var: release
+
+    # Pinned to the previous release, Docker is moved past its pin by apt by hand, to the role's own defaults rather
+    # than whatever is newest in the repository, so the test does not change when Docker publishes. The stacks are
+    # stopped for it, unlike an apt upgrade under running stacks, and started on the new engine again.
+    - name: Upgrade Docker by hand with apt, with the stacks stopped
+      ansible.builtin.shell: |
+        set -e
+        docker stop keeper web8080 web8081
+        apt-get update -qq
+        apt-get install --yes docker-ce=5:{{ pins.docker_version }}{{ s }} docker-ce-cli=5:{{ pins.docker_version }}{{ s }} \
+          containerd.io={{ pins.docker_containerd_version }}{{ s }} docker-compose-plugin={{ pins.docker_compose_version }}{{ s }}
+        docker start keeper web8080 web8081
+        dpkg-query --show --showformat='${Version}' docker-ce
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      vars:
+        pins: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml') | from_yaml }}"
+        s: "~debian.13~trixie"
+      register: verify_by_hand
+      changed_when: true
+
+    - name: Check that it moved past the pin
+      ansible.builtin.assert:
+        that:
+          - verify_by_hand.stdout_lines[-1] != '5:' ~ previous_versions.docker ~ '~debian.13~trixie'
+        fail_msg: "{{ verify_by_hand.stdout_lines[-1] }}"
+        quiet: true
+
+    # With the stacks running, the next apply refuses, as for any change of the engine under them.
+    - name: Apply the pins with the stacks running
+      block:
+        - name: Apply the previous release's pins
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars: *previous
+
+        - name: The role should not have got here
+          ansible.builtin.fail:
+            msg: The role changed the engine under running containers
+      rescue:
+        - name: Check the refusal
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('which then fail at their next restart')
+            quiet: true
+
+    # With the stacks stopped, it installs the pinned version again.
+    - name: Apply the pins with the stacks stopped
+      ansible.builtin.include_tasks: change-release.yml
+      vars:
+        release: *previous
+
+    - name: Upgrade to the pins with the containers stopped
+      ansible.builtin.include_tasks: change-release.yml
+      vars:
+        release: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml')
+                     | from_yaml }}"
 
 - name: Verify the refusal to stop containers, and drift detection
   hosts: bookworm
@@ -401,6 +455,10 @@
               - ansible_failed_result.msg is search('docker\\.io')
             quiet: true
 
+        - name: Keep the refusal's message
+          ansible.builtin.set_fact:
+            verify_legacy_refusal: "{{ ansible_failed_result.msg }}"
+
     - name: Read whether docker.io is still installed
       ansible.builtin.command: dpkg-query --show --showformat='${db:Status-Status}' docker.io
       register: verify_legacy
@@ -410,6 +468,49 @@
       ansible.builtin.assert:
         that:
           - verify_legacy.stdout == 'installed'
+        quiet: true
+
+    # The steps of the refusal's message and of the README's move-over, as a person follows them: note what runs
+    # (README), stop it, remove the distribution's packages the message names, apply again, and start what ran.
+    - name: Note what runs
+      ansible.builtin.command: docker ps --format '{{ '{{' }}.Names{{ '}}' }}'
+      register: verify_legacy_running
+      changed_when: false
+
+    - name: Stop it
+      ansible.builtin.command: docker stop {{ verify_legacy_running.stdout_lines | join(' ') }}
+      changed_when: true
+
+    # The command the message gives, as a person runs it.
+    - name: Remove the packages the refusal names # noqa: command-instead-of-module
+      ansible.builtin.command: apt-get remove --yes {{ verify_legacy_refusal | regex_search('remove ([a-z0-9. -]+) \(apt-get remove', '\1') | first }}
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      changed_when: true
+
+    - name: Apply the role again
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Start what ran, and read the volume from a new container
+      ansible.builtin.shell: |
+        docker start {{ verify_legacy_running.stdout_lines | join(' ') }} >/dev/null
+        docker inspect --format '{{ '{{' }}.State.Running{{ '}}' }}' old
+        docker run --rm --volume kept:/data local/busybox cat /data/file
+        dpkg-query --show --showformat='${Package} ${db:Status-Status}\n' docker.io docker-ce 2>/dev/null
+      register: verify_moved
+      changed_when: true
+      failed_when: false
+
+    - name: Check that the images, the volume and the container came over
+      ansible.builtin.assert:
+        that:
+          - verify_legacy_running.stdout_lines == ['old']
+          - verify_moved.rc == 0
+          - verify_moved.stdout_lines[:2] == ['true', 'from-docker.io']
+          - "'docker.io config-files' in verify_moved.stdout_lines"
+          - "'docker-ce installed' in verify_moved.stdout_lines"
+        fail_msg: "{{ verify_moved.stdout_lines + verify_moved.stderr_lines }}"
         quiet: true
 
 # The containers the tests left running ran the whole way: none restarted by Docker or killed for memory.

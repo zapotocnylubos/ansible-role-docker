@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 (2026-12-20)
+
+- Docs: an `apt upgrade` of Docker by hand past its pin is undone by the next apply only with the stacks stopped; with
+  them running the apply refuses. Tests only otherwise: the move-over from Debian's `docker.io` as the refusal's
+  message and the README give it, and Docker upgraded by hand past its pin. An upgrade changes nothing on a running
+  host.
+
 ## 1.0.2 (2026-12-20)
 
 - Docs: the metrics recipe gives the monitoring role its scrape target as `{name, url}`, the shape it takes. Tests
